@@ -16,8 +16,16 @@
 const appConfig = require('../config/appConfig');
 const menuModel = require('../models/menuModel');
 const orderModel = require('../models/orderModel');
+const userModel = require('../models/userModel');
 const { generateChatResponse } = require('../services/gemini.service');
 const { hitungWaktuTunggu } = require('../utils/formatter');
+const {
+  normalisasiSpasi,
+  bersihkanTagHtml,
+  parseIdPositif,
+  parseIntegerKetat,
+  validasiUrlGambar
+} = require('../utils/sanitizer');
 
 // ============================================================================
 // 1. ENDPOINT CRUD UTAMA (Terhubung ke PostgreSQL via Sequelize Model)
@@ -25,10 +33,33 @@ const { hitungWaktuTunggu } = require('../utils/formatter');
 
 /**
  * GET /api/produk (atau GET /api/menu)
- * Mengambil dan menampilkan seluruh data produk/menu dari database PostgreSQL.
+ * Mengambil seluruh data menu, atau melakukan pencarian parameterized (`?q=...`) di PostgreSQL.
  */
 async function getAllProduk(req, res, next) {
   try {
+    const rawQuery = req.query && req.query.q !== undefined ? normalisasiSpasi(req.query.q) : '';
+
+    if (rawQuery) {
+      if (rawQuery.length > 120) {
+        return res.status(400).json({
+          sukses: false,
+          pesanError: 'Kata kunci pencarian maksimal 120 karakter.'
+        });
+      }
+
+      const data = await menuModel.searchFromDb(rawQuery);
+      return res.status(200).json({
+        sukses: true,
+        keyword: rawQuery,
+        pesan:
+          data.length > 0
+            ? `Ditemukan ${data.length} menu yang cocok untuk "${rawQuery}".`
+            : `Tidak ditemukan produk yang cocok untuk kata kunci "${rawQuery}".`,
+        total: data.length,
+        data
+      });
+    }
+
     const data = await menuModel.findAllFromDb();
     return res.status(200).json({
       sukses: true,
@@ -47,19 +78,26 @@ async function getAllProduk(req, res, next) {
  */
 async function getProdukById(req, res, next) {
   try {
-    const { id } = req.params;
-    const item = await menuModel.findByIdFromDb(id);
+    const validId = parseIdPositif(req.params.id);
+    if (!validId) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Parameter ID produk tidak valid. Gunakan angka bulat positif.'
+      });
+    }
+
+    const item = await menuModel.findByIdFromDb(validId);
 
     if (!item) {
       return res.status(404).json({
         sukses: false,
-        pesanError: `Data menu/produk dengan ID ${id} tidak ditemukan di database.`
+        pesanError: `Data menu/produk dengan ID ${validId} tidak ditemukan di database.`
       });
     }
 
     return res.status(200).json({
       sukses: true,
-      pesan: `Berhasil mengambil detail menu ID ${id}.`,
+      pesan: `Berhasil mengambil detail menu ID ${validId}.`,
       data: item
     });
   } catch (error) {
@@ -69,14 +107,21 @@ async function getProdukById(req, res, next) {
 
 /**
  * POST /api/produk (atau POST /api/menu)
- * Menambahkan data menu/produk baru ke dalam database PostgreSQL.
+ * Menambahkan data menu/produk baru ke dalam database PostgreSQL dengan validasi & sanitasi ketat.
  */
 async function createProduk(req, res, next) {
   try {
-    const { nama, kategori, harga, deskripsi, stok, stokAwal, gambar } = req.body;
-    const namaBersih = String(nama || '').trim();
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Format request body tidak valid.'
+      });
+    }
 
-    // Validasi 1: Nama menu minimal 3 karakter, maksimal 100 karakter, dan wajib mengandung huruf (bukan hanya angka)
+    const { nama, kategori, harga, deskripsi, stok, stokAwal, gambar } = req.body;
+    const namaBersih = bersihkanTagHtml(nama);
+
+    // Validasi 1: Nama menu minimal 3 karakter, maksimal 100 karakter, dan wajib mengandung huruf
     const regexNamaMenu = /^(?=.*[a-zA-Z])[a-zA-Z0-9\s&().,'-]+$/;
     if (!namaBersih || namaBersih.length < 3 || namaBersih.length > 100 || !regexNamaMenu.test(namaBersih)) {
       return res.status(400).json({
@@ -85,23 +130,26 @@ async function createProduk(req, res, next) {
       });
     }
 
-    // Validasi 2: Harga harus angka bulat antara Rp 1.000 s/d Rp 1.000.000
-    const angkaHarga = Number(harga);
-    if (harga === undefined || Number.isNaN(angkaHarga) || angkaHarga < 1000 || angkaHarga > 1000000) {
+    // Validasi 2: Harga wajib bilangan bulat antara Rp 1.000 s/d Rp 1.000.000
+    const angkaHarga = parseIntegerKetat(harga);
+    if (angkaHarga === null || angkaHarga < 1000 || angkaHarga > 1000000) {
       return res.status(400).json({
         sukses: false,
-        pesanError: 'Harga menu tidak valid. Masukkan angka antara Rp 1.000 sampai Rp 1.000.000.'
+        pesanError: 'Harga menu tidak valid. Masukkan bilangan bulat antara Rp 1.000 sampai Rp 1.000.000.'
       });
     }
 
-    // Validasi 3: Stok harus angka bulat antara 0 s/d 500 porsi
+    // Validasi 3: Stok wajib bilangan bulat antara 0 s/d 500 porsi
     const rawStok = stok !== undefined ? stok : stokAwal;
-    const angkaStok = Number(rawStok !== undefined ? rawStok : 20);
-    if (Number.isNaN(angkaStok) || !Number.isInteger(angkaStok) || angkaStok < 0 || angkaStok > 500) {
-      return res.status(400).json({
-        sukses: false,
-        pesanError: 'Stok porsi tidak valid. Masukkan angka bulat antara 0 sampai 500 porsi.'
-      });
+    let angkaStok = 20;
+    if (rawStok !== undefined) {
+      angkaStok = parseIntegerKetat(rawStok);
+      if (angkaStok === null || angkaStok < 0 || angkaStok > 500) {
+        return res.status(400).json({
+          sukses: false,
+          pesanError: 'Stok porsi tidak valid. Masukkan angka bulat antara 0 sampai 500 porsi.'
+        });
+      }
     }
 
     // Validasi 4: Kategori wajib termasuk dalam daftar kategori resmi jika dikirim
@@ -113,14 +161,32 @@ async function createProduk(req, res, next) {
       });
     }
 
+    // Validasi & Sanitasi 5: Deskripsi bebas tag HTML dan maksimal 500 karakter
+    const deskripsiBersih = deskripsi !== undefined ? bersihkanTagHtml(deskripsi) : undefined;
+    if (deskripsiBersih !== undefined && deskripsiBersih.length > 500) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Deskripsi menu maksimal 500 karakter.'
+      });
+    }
+
+    // Validasi 6: URL gambar wajib skema aman (http/https atau path relatif)
+    const cekGambar = validasiUrlGambar(gambar);
+    if (!cekGambar.valid) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'URL gambar tidak valid. Gunakan tautan http:// atau https:// yang sah.'
+      });
+    }
+
     const menuBaru = await menuModel.createInDb({
       nama: namaBersih,
       kategori,
       harga: angkaHarga,
-      deskripsi,
+      deskripsi: deskripsiBersih,
       stok: angkaStok,
       stokAwal: angkaStok,
-      gambar
+      gambar: cekGambar.url || undefined
     });
 
     return res.status(201).json({
@@ -141,14 +207,43 @@ async function createProduk(req, res, next) {
  */
 async function updateProduk(req, res, next) {
   try {
-    const { id } = req.params;
+    const validId = parseIdPositif(req.params.id);
+    if (!validId) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Parameter ID produk tidak valid. Gunakan angka bulat positif.'
+      });
+    }
+
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Format request body tidak valid.'
+      });
+    }
+
     const { nama, kategori, harga, deskripsi, stok, stokAwal, gambar } = req.body;
+    if (
+      nama === undefined &&
+      kategori === undefined &&
+      harga === undefined &&
+      deskripsi === undefined &&
+      stok === undefined &&
+      stokAwal === undefined &&
+      gambar === undefined
+    ) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Minimal satu field pembaruan menu harus diisi.'
+      });
+    }
 
     // Validasi Nama Menu jika diubah
+    let namaBersih;
     if (nama !== undefined) {
-      const namaBersih = String(nama).trim();
+      namaBersih = bersihkanTagHtml(nama);
       const regexNamaMenu = /^(?=.*[a-zA-Z])[a-zA-Z0-9\s&().,'-]+$/;
-      if (namaBersih.length < 3 || namaBersih.length > 100 || !regexNamaMenu.test(namaBersih)) {
+      if (!namaBersih || namaBersih.length < 3 || namaBersih.length > 100 || !regexNamaMenu.test(namaBersih)) {
         return res.status(400).json({
           sukses: false,
           pesanError: 'Nama menu harus minimal 3 karakter dan wajib mengandung huruf (tidak boleh hanya angka).'
@@ -157,20 +252,22 @@ async function updateProduk(req, res, next) {
     }
 
     // Validasi Harga jika diubah
+    let angkaHarga;
     if (harga !== undefined) {
-      const angkaHarga = Number(harga);
-      if (Number.isNaN(angkaHarga) || angkaHarga < 1000 || angkaHarga > 1000000) {
+      angkaHarga = parseIntegerKetat(harga);
+      if (angkaHarga === null || angkaHarga < 1000 || angkaHarga > 1000000) {
         return res.status(400).json({
           sukses: false,
-          pesanError: 'Harga menu tidak valid. Masukkan angka antara Rp 1.000 sampai Rp 1.000.000.'
+          pesanError: 'Harga menu tidak valid. Masukkan bilangan bulat antara Rp 1.000 sampai Rp 1.000.000.'
         });
       }
     }
 
     // Validasi Stok jika diubah
+    let angkaStok;
     if (stok !== undefined) {
-      const angkaStok = Number(stok);
-      if (Number.isNaN(angkaStok) || !Number.isInteger(angkaStok) || angkaStok < 0 || angkaStok > 500) {
+      angkaStok = parseIntegerKetat(stok);
+      if (angkaStok === null || angkaStok < 0 || angkaStok > 500) {
         return res.status(400).json({
           sukses: false,
           pesanError: 'Stok porsi tidak valid. Masukkan angka bulat antara 0 sampai 500 porsi.'
@@ -187,26 +284,42 @@ async function updateProduk(req, res, next) {
       });
     }
 
-    const menuDiperbarui = await menuModel.updateInDb(id, {
-      nama,
+    const deskripsiBersih = deskripsi !== undefined ? bersihkanTagHtml(deskripsi) : undefined;
+    if (deskripsiBersih !== undefined && deskripsiBersih.length > 500) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Deskripsi menu maksimal 500 karakter.'
+      });
+    }
+
+    const cekGambar = gambar !== undefined ? validasiUrlGambar(gambar) : { valid: true, url: undefined };
+    if (!cekGambar.valid) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'URL gambar tidak valid.'
+      });
+    }
+
+    const menuDiperbarui = await menuModel.updateInDb(validId, {
+      nama: namaBersih,
       kategori,
-      harga,
-      deskripsi,
-      stok,
+      harga: angkaHarga,
+      deskripsi: deskripsiBersih,
+      stok: angkaStok,
       stokAwal,
-      gambar
+      gambar: cekGambar.url
     });
 
     if (!menuDiperbarui) {
       return res.status(404).json({
         sukses: false,
-        pesanError: `Data menu/produk dengan ID ${id} tidak ditemukan di database.`
+        pesanError: `Data menu/produk dengan ID ${validId} tidak ditemukan di database.`
       });
     }
 
     return res.status(200).json({
       sukses: true,
-      pesan: `Data menu "${menuDiperbarui.nama}" (ID: ${id}) berhasil diperbarui di database.`,
+      pesan: `Data menu "${menuDiperbarui.nama}" (ID: ${validId}) berhasil diperbarui di database.`,
       data: menuDiperbarui,
       menu: menuDiperbarui,
       semuaMenu: menuModel.getAllMenu()
@@ -222,13 +335,20 @@ async function updateProduk(req, res, next) {
  */
 async function deleteProduk(req, res, next) {
   try {
-    const { id } = req.params;
-    const menuDihapus = await menuModel.deleteFromDb(id);
+    const validId = parseIdPositif(req.params.id);
+    if (!validId) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Parameter ID produk tidak valid. Gunakan angka bulat positif.'
+      });
+    }
+
+    const menuDihapus = await menuModel.deleteFromDb(validId);
 
     if (!menuDihapus) {
       return res.status(404).json({
         sukses: false,
-        pesanError: `Data menu/produk dengan ID ${id} tidak ditemukan di database.`
+        pesanError: `Data menu/produk dengan ID ${validId} tidak ditemukan di database.`
       });
     }
 
@@ -339,10 +459,17 @@ function getStatusPesanan(req, res) {
  */
 async function patchToggleMenuHabis(req, res, next) {
   try {
-    const { menuId } = req.params;
+    const validId = parseIdPositif(req.params.menuId);
+    if (!validId) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'ID menu tidak valid.'
+      });
+    }
+
     const { paksaHabis } = req.body || {};
 
-    const menuTerbaru = await menuModel.toggleStatusHabis(menuId, paksaHabis);
+    const menuTerbaru = await menuModel.toggleStatusHabis(validId, paksaHabis);
     if (!menuTerbaru) {
       return res.status(404).json({
         sukses: false,
@@ -366,17 +493,25 @@ async function patchToggleMenuHabis(req, res, next) {
  */
 async function patchUpdateKuotaStok(req, res, next) {
   try {
-    const { menuId } = req.params;
-    const { stok } = req.body;
-
-    if (stok === undefined || Number.isNaN(Number(stok)) || Number(stok) < 0) {
+    const validId = parseIdPositif(req.params.menuId);
+    if (!validId) {
       return res.status(400).json({
         sukses: false,
-        pesanError: 'Masukkan angka jumlah porsi stok yang valid (minimal 0).'
+        pesanError: 'ID menu tidak valid.'
       });
     }
 
-    const menuTerbaru = await menuModel.updateKuotaStok(menuId, Number(stok));
+    const { stok } = req.body || {};
+    const angkaStok = parseIntegerKetat(stok);
+
+    if (angkaStok === null || angkaStok < 0 || angkaStok > 500) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Masukkan angka bulat jumlah porsi stok yang valid (0 sampai 500 porsi).'
+      });
+    }
+
+    const menuTerbaru = await menuModel.updateKuotaStok(validId, angkaStok);
     if (!menuTerbaru) {
       return res.status(404).json({
         sukses: false,
@@ -465,6 +600,22 @@ async function getSinkronisasiData(req, res, next) {
  */
 function patchPengaturanToko(req, res) {
   const { modeOperasional, jamBuka, jamTutup } = req.body || {};
+  const modeDiizinkan = ['AUTO', 'FORCE_OPEN', 'FORCE_CLOSED'];
+  if (modeOperasional !== undefined && !modeDiizinkan.includes(modeOperasional)) {
+    return res.status(400).json({
+      sukses: false,
+      pesanError: 'Mode operasional toko tidak valid.'
+    });
+  }
+
+  const regexJam = /^\d{2}:\d{2}$/;
+  if ((jamBuka !== undefined && !regexJam.test(String(jamBuka))) || (jamTutup !== undefined && !regexJam.test(String(jamTutup)))) {
+    return res.status(400).json({
+      sukses: false,
+      pesanError: 'Format jam operasional tidak valid (gunakan format HH:MM).'
+    });
+  }
+
   const statusBaru = appConfig.updatePengaturanToko({
     modeOperasional,
     jamBuka,
@@ -478,6 +629,122 @@ function patchPengaturanToko(req, res) {
       : `Status Toko diperbarui: TUTUP (${statusBaru.alasan}).`,
     statusToko: statusBaru
   });
+}
+
+/**
+ * GET /api/staf
+ * US-02-6 & F-08: Mengambil daftar akun login staf dapur yang aktif.
+ */
+function getDaftarStaf(req, res) {
+  return res.status(200).json({
+    sukses: true,
+    daftarStaf: userModel.getDaftarStafDapur()
+  });
+}
+
+/**
+ * POST /api/staf
+ * US-02-6 & F-08: Pemilik menambahkan akun login staf dapur baru ke PostgreSQL.
+ */
+async function postTambahStaf(req, res, next) {
+  try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Format request body tidak valid.'
+      });
+    }
+
+    const { namaLengkap, username, password, jabatan } = req.body;
+    const namaBersih = normalisasiSpasi(namaLengkap);
+    const userBersih = normalisasiSpasi(username).toLowerCase();
+    const passBersih = String(password || '').trim();
+    const jabatanBersih = bersihkanTagHtml(jabatan) || 'Staf Dapur & Barista';
+
+    // Validasi 1: Nama lengkap staf wajib huruf (minimal 2 huruf, tidak boleh angka)
+    const regexNamaValid = /^[a-zA-Z\s.'-]+$/;
+    if (!namaBersih || namaBersih.length < 2 || namaBersih.length > 60 || !regexNamaValid.test(namaBersih)) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Nama lengkap staf wajib menggunakan huruf saja (minimal 2 huruf, tanpa angka).'
+      });
+    }
+
+    // Validasi 2: Username login wajib huruf/angka tanpa spasi (minimal 3 karakter)
+    const regexUsername = /^[a-z0-9_.-]{3,30}$/;
+    if (!regexUsername.test(userBersih)) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Username login wajib 3-30 karakter (huruf kecil/angka tanpa spasi).'
+      });
+    }
+
+    // Validasi 3: Password minimal 6 karakter
+    if (passBersih.length < 6 || passBersih.length > 60) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Password login staf wajib minimal 6 karakter.'
+      });
+    }
+
+    // Validasi 4: Panjang maksimal jabatan
+    if (jabatanBersih.length > 60) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Jabatan staf maksimal 60 karakter.'
+      });
+    }
+
+    const hasil = await userModel.tambahStafBaru({
+      namaLengkap: namaBersih,
+      username: userBersih,
+      password: passBersih,
+      jabatan: jabatanBersih
+    });
+
+    if (!hasil.sukses) {
+      return res.status(400).json(hasil);
+    }
+
+    return res.status(201).json({
+      sukses: true,
+      pesan: `Akun staf "${hasil.staf.namaLengkap}" (username: ${hasil.staf.username}) berhasil ditambahkan ke database.`,
+      staf: hasil.staf,
+      daftarStaf: userModel.getDaftarStafDapur()
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * DELETE /api/staf/:id
+ * US-02-6 & F-08: Pemilik menghapus akun login staf dapur dari PostgreSQL.
+ */
+async function deleteStaf(req, res, next) {
+  try {
+    const validId = parseIdPositif(req.params.id);
+    if (!validId) {
+      return res.status(400).json({
+        sukses: false,
+        pesanError: 'Parameter ID staf tidak valid.'
+      });
+    }
+
+    const hasil = await userModel.hapusStafById(validId);
+
+    if (!hasil.sukses) {
+      return res.status(400).json(hasil);
+    }
+
+    return res.status(200).json({
+      sukses: true,
+      pesan: `Akun staf "${hasil.stafDihapus.namaLengkap}" berhasil dihapus.`,
+      daftarStaf: userModel.getDaftarStafDapur()
+    });
+  } catch (error) {
+    next(error);
+  }
 }
 
 /**
@@ -561,6 +828,9 @@ module.exports = {
   patchStatusPesananDapur,
   getSinkronisasiData,
   patchPengaturanToko,
+  getDaftarStaf,
+  postTambahStaf,
+  deleteStaf,
   getExportLaporanCsv,
   getStatusSistem
 };

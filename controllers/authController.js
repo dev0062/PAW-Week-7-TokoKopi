@@ -15,6 +15,7 @@
 
 const appConfig = require('../config/appConfig');
 const userModel = require('../models/userModel');
+const { normalisasiSpasi, parseIntegerKetat } = require('../utils/sanitizer');
 const {
   COOKIE_INTERNAL,
   COOKIE_PELANGGAN,
@@ -74,11 +75,13 @@ function renderHalamanLoginInternal(req, res) {
  * Memproses check-in meja pelanggan menggunakan Nama Pemesan & Nomor Meja.
  */
 function prosesLoginPelanggan(req, res) {
-  const { namaPelanggan, nomorMeja } = req.body;
-  const nama = String(namaPelanggan || '').trim();
-  const meja = String(
-    Math.min(appConfig.jumlahMeja, Math.max(1, Number(nomorMeja) || 4))
-  ).padStart(2, '0');
+  const { namaPelanggan, nomorMeja } = req.body || {};
+  const nama = normalisasiSpasi(namaPelanggan);
+  const angkaMejaInput = parseIntegerKetat(nomorMeja);
+  const meja =
+    angkaMejaInput !== null && angkaMejaInput >= 1 && angkaMejaInput <= appConfig.jumlahMeja
+      ? String(angkaMejaInput).padStart(2, '0')
+      : '04';
 
   const statusToko = appConfig.getStatusToko();
 
@@ -105,9 +108,8 @@ function prosesLoginPelanggan(req, res) {
     });
   }
 
-  // Validasi 3: Nomor meja harus berupa angka 1 s/d jumlahMeja
-  const angkaMejaInput = Number(nomorMeja);
-  if (!Number.isInteger(angkaMejaInput) || angkaMejaInput < 1 || angkaMejaInput > appConfig.jumlahMeja) {
+  // Validasi 3: Nomor meja harus berupa bilangan bulat 1 s/d jumlahMeja
+  if (angkaMejaInput === null || angkaMejaInput < 1 || angkaMejaInput > appConfig.jumlahMeja) {
     return res.status(400).render('login', {
       halamanAktif: 'login-pelanggan',
       appConfig,

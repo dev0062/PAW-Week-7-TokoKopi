@@ -11,6 +11,7 @@ const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
 const appConfig = require('../config/appConfig');
 const menuModel = require('./menuModel');
+const { normalisasiSpasi, parseIntegerKetat } = require('../utils/sanitizer');
 
 // ============================================================================
 // 1. DEFINISI MODEL SEQUELIZE (`orders` table di PostgreSQL)
@@ -245,17 +246,17 @@ async function buatPesananBaru({
     };
   }
 
-  const mejaBersih = String(nomorMeja || '').trim().padStart(2, '0');
-  const angkaMeja = Number(mejaBersih);
-  if (!Number.isInteger(angkaMeja) || angkaMeja < 1 || angkaMeja > appConfig.jumlahMeja) {
+  const angkaMeja = parseIntegerKetat(nomorMeja);
+  if (angkaMeja === null || angkaMeja < 1 || angkaMeja > appConfig.jumlahMeja) {
     return {
       sukses: false,
       pesanError: `Nomor meja tidak valid. Pilih nomor meja antara 01 sampai ${appConfig.jumlahMeja}.`
     };
   }
+  const mejaBersih = String(angkaMeja).padStart(2, '0');
 
   // Validasi Nama Pelanggan: Wajib huruf (tidak boleh angka atau simbol aneh)
-  const namaBersih = String(namaPelanggan || '').trim();
+  const namaBersih = normalisasiSpasi(namaPelanggan);
   const regexNamaValid = /^[a-zA-Z\s.'-]+$/;
   if (!namaBersih || namaBersih.length < 2 || namaBersih.length > 60 || !regexNamaValid.test(namaBersih)) {
     return {
@@ -265,7 +266,7 @@ async function buatPesananBaru({
   }
 
   // Validasi Catatan Dapur: Maksimal 200 karakter & tidak boleh tag HTML/script
-  const catatanBersih = String(catatan || '-').trim();
+  const catatanBersih = normalisasiSpasi(catatan) || '-';
   if (catatanBersih.length > 200 || /<[^>]*>/g.test(catatanBersih)) {
     return {
       sukses: false,
@@ -293,10 +294,10 @@ async function buatPesananBaru({
   const payloadBaru = {
     nomorAntrean: kodeAntrean,
     nomorMeja: mejaBersih,
-    namaPelanggan: String(namaPelanggan || `Pelanggan Meja ${mejaBersih}`).trim(),
+    namaPelanggan: namaBersih,
     sumberPesan,
     items: detailItem,
-    catatan: String(catatan || '-').trim(),
+    catatan: catatanBersih,
     totalPorsi,
     totalHarga,
     status: 'Menunggu Konfirmasi',

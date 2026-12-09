@@ -13,6 +13,7 @@
 const appConfig = require('../config/appConfig');
 const menuModel = require('../models/menuModel');
 const orderModel = require('../models/orderModel');
+const userModel = require('../models/userModel');
 const { QUICK_REPLIES_STANDAR } = require('../services/gemini.service');
 const {
   formatRupiah,
@@ -136,6 +137,7 @@ async function renderHalamanPemilik(req, res, next) {
       halamanAktif: 'pemilik',
       appConfig,
       statusToko: appConfig.getStatusToko(),
+      daftarStaf: userModel.getDaftarStafDapur(),
       filterWaktu,
       tanggalLaporan: formatTanggalLaporan(new Date()),
       peringkatMenu,

@@ -119,8 +119,7 @@
               src="<%= item.gambar %>"
               alt="<%= item.nama %>"
               loading="lazy"
-              class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-              onerror="this.src='https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80'"
+              class="img-menu-fallback w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
             />
             <span class="hidden sm:inline-block absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-xs text-white text-[10px] font-medium">
               <%= item.kategori %>
@@ -187,6 +186,19 @@
           </div>
         </article>
       <% }); %>
+    </div>
+
+    <!-- Empty State Pencarian Database (Parameter Query / SQL Injection Safe) -->
+    <div
+      id="empty-search-state"
+      class="hidden rounded-2xl border-2 border-dashed border-stone-200 bg-white py-10 px-5 text-center"
+    >
+      <p class="text-sm font-bold text-stone-800">
+        Menu "<span id="empty-search-keyword" class="font-mono text-amber-800"></span>" tidak ditemukan
+      </p>
+      <p class="text-xs text-stone-500 mt-1">
+        Sistem mencari kata kunci secara literal melalui query terparameter PostgreSQL (0 hasil cocok).
+      </p>
     </div>
   </section>
 
@@ -424,7 +436,6 @@
             minlength="2"
             maxlength="60"
             pattern="^[A-Za-z\s.'\-]+$"
-            oninput="this.value = this.value.replace(/[0-9]/g, '')"
             value="<%= namaPelangganAktif %>"
             class="w-full px-3 py-1.5 text-xs font-bold bg-white border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
           />
@@ -477,9 +488,22 @@
 
 <%- include('partials/footer', { appConfig }) %>
 
-<script>
+<script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
   (function () {
     'use strict';
+
+    document.querySelectorAll('.img-menu-fallback').forEach((img) => {
+      img.addEventListener('error', () => {
+        img.src = 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80';
+      }, { once: true });
+    });
+
+    const inputNamaKonfirmasi = document.getElementById('konfirmasi-nama-pelanggan');
+    if (inputNamaKonfirmasi) {
+      inputNamaKonfirmasi.addEventListener('input', () => {
+        inputNamaKonfirmasi.value = inputNamaKonfirmasi.value.replace(/[0-9]/g, '');
+      });
+    }
 
     // Elemen Asisten AI
     const fabBukaAi = document.getElementById('fab-buka-ai');
@@ -541,7 +565,8 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function formatBoldMarkdown(teks) {
@@ -1029,22 +1054,67 @@
       }
     }
 
-    function terapkanFilterKatalog() {
+    let timerCariDb = null;
+    let dbSearchMatchedIds = null;
+
+    function sinkronkanVisibilitasKatalog() {
       const q = inputCariMenu.value.trim().toLowerCase();
+      let jumlahVisible = 0;
 
       kartuMenuList.forEach((kartu) => {
+        const idNum = Number(kartu.getAttribute('data-id'));
         const nama = kartu.getAttribute('data-nama') || '';
         const kat = kartu.getAttribute('data-kategori') || '';
 
-        const cocokNama = q === '' || nama.includes(q);
+        const cocokQuery =
+          dbSearchMatchedIds !== null
+            ? dbSearchMatchedIds.has(idNum)
+            : (q === '' || nama.includes(q));
         const cocokKat = kategoriAktif === 'Semua' || kat === kategoriAktif;
 
-        if (cocokNama && cocokKat) {
+        if (cocokQuery && cocokKat) {
           kartu.classList.remove('hidden');
+          jumlahVisible += 1;
         } else {
           kartu.classList.add('hidden');
         }
       });
+
+      const emptyBox = document.getElementById('empty-search-state');
+      const emptyKeyword = document.getElementById('empty-search-keyword');
+      if (emptyBox) {
+        if (jumlahVisible === 0) {
+          if (emptyKeyword) emptyKeyword.textContent = inputCariMenu.value.trim();
+          emptyBox.classList.remove('hidden');
+        } else {
+          emptyBox.classList.add('hidden');
+        }
+      }
+    }
+
+    function terapkanFilterKatalog() {
+      const q = inputCariMenu.value.trim();
+      if (!q) {
+        clearTimeout(timerCariDb);
+        dbSearchMatchedIds = null;
+        sinkronkanVisibilitasKatalog();
+        return;
+      }
+
+      clearTimeout(timerCariDb);
+      timerCariDb = setTimeout(async () => {
+        try {
+          const res = await fetch(`/api/produk?q=${encodeURIComponent(q)}`, { cache: 'no-store' });
+          const data = await res.json();
+          if (res.ok && data.sukses && Array.isArray(data.data)) {
+            dbSearchMatchedIds = new Set(data.data.map((m) => Number(m.id)));
+            sinkronkanVisibilitasKatalog();
+            return;
+          }
+        } catch (err) {}
+        dbSearchMatchedIds = null;
+        sinkronkanVisibilitasKatalog();
+      }, 200);
     }
 
     inputCariMenu.addEventListener('input', terapkanFilterKatalog);
@@ -1058,7 +1128,7 @@
             ? 'btn-filter-kategori shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors bg-stone-900 text-white border-stone-900'
             : 'btn-filter-kategori shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-medium border transition-colors bg-white text-stone-700 border-stone-200 hover:border-stone-900';
         });
-        terapkanFilterKatalog();
+        sinkronkanVisibilitasKatalog();
       });
     });
 

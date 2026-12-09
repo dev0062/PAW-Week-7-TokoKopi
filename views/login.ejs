@@ -21,8 +21,8 @@
     href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
+  <script src="https://cdn.tailwindcss.com" nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>"></script>
+  <script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
     tailwind.config = {
       theme: {
         extend: {
@@ -131,7 +131,6 @@
               maxlength="60"
               pattern="^[A-Za-z\s.'\-]+$"
               title="Nama pemesan hanya boleh menggunakan huruf dan spasi (tanpa angka atau simbol)"
-              oninput="this.value = this.value.replace(/[0-9]/g, '')"
               autofocus
               value=""
               placeholder="Masukkan nama Anda di sini"
@@ -177,7 +176,7 @@
   </footer>
 
   <!-- Script Sinkronisasi Otomatis Status Buka/Tutup Toko di Halaman Check-In Meja -->
-  <script>
+  <script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
     (function () {
       const badgeHeader = document.getElementById('badge-header-toko');
       const dotHeader = document.getElementById('dot-header-toko');
@@ -189,6 +188,12 @@
       const selectMeja = document.getElementById('nomorMeja');
       const btnSubmit = document.getElementById('btn-submit-meja');
       const teksBtn = document.getElementById('teks-btn-meja');
+
+      if (inputNama) {
+        inputNama.addEventListener('input', () => {
+          inputNama.value = inputNama.value.replace(/[0-9]/g, '');
+        });
+      }
 
       setInterval(async () => {
         try {

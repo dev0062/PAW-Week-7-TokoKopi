@@ -10,9 +10,14 @@
  * ============================================================================
  */
 
-const { DataTypes } = require('sequelize');
+const { DataTypes, Op } = require('sequelize');
 const { sequelize } = require('../config/database');
 const appConfig = require('../config/appConfig');
+const {
+  bersihkanTagHtml,
+  parseIdPositif,
+  validasiUrlGambar
+} = require('../utils/sanitizer');
 
 const KATEGORI_MENU = [
   'Hidangan Utama',
@@ -360,12 +365,53 @@ async function findAllFromDb() {
 }
 
 /**
+ * SEARCH (GET /api/produk?q=...)
+ * Pencarian data menu di PostgreSQL menggunakan Parameterized Query (`Op.iLike`).
+ * Sequelize mengikat input keyword sebagai parameter ($1) sehingga payload SQL Injection
+ * seperti `' OR '1'='1` diperlakukan sebagai teks literal biasa, bukan sintaks SQL.
+ */
+async function searchFromDb(keyword) {
+  const keywordBersih = bersihkanTagHtml(keyword);
+  if (!keywordBersih) {
+    return findAllFromDb();
+  }
+
+  // Escape karakter wildcard SQL LIKE (`%`, `_`, `\`) agar pencarian tetap literal
+  const escapedWildcard = keywordBersih.replace(/[\\%_]/g, '\\$&');
+  const pattern = `%${escapedWildcard}%`;
+
+  if (isDbConnected) {
+    const rows = await Menu.findAll({
+      where: {
+        [Op.or]: [
+          { nama: { [Op.iLike]: pattern } },
+          { kategori: { [Op.iLike]: pattern } },
+          { deskripsi: { [Op.iLike]: pattern } }
+        ]
+      },
+      order: [['id', 'ASC']]
+    });
+    return rows.map((r) => perkayaStatusStok(r.toJSON()));
+  }
+
+  const lower = keywordBersih.toLowerCase();
+  return dataMenu
+    .filter(
+      (m) =>
+        m.nama.toLowerCase().includes(lower) ||
+        m.kategori.toLowerCase().includes(lower) ||
+        m.deskripsi.toLowerCase().includes(lower)
+    )
+    .map(perkayaStatusStok);
+}
+
+/**
  * READ BY ID (GET /api/produk/:id atau /api/menu/:id)
  * Mengambil detail satu data menu berdasarkan ID dari database PostgreSQL.
  */
 async function findByIdFromDb(id) {
-  const numId = Number(id);
-  if (Number.isNaN(numId)) return null;
+  const numId = parseIdPositif(id);
+  if (!numId) return null;
 
   if (isDbConnected) {
     const row = await Menu.findByPk(numId);
@@ -382,14 +428,20 @@ async function findByIdFromDb(id) {
  * Menambahkan data menu/produk baru ke dalam database PostgreSQL via Sequelize.
  */
 async function createInDb({ nama, kategori, harga, deskripsi, stokAwal, stok, gambar }) {
-  const kuota = Math.max(0, Math.floor(Number(stok !== undefined ? stok : stokAwal) || 20));
+  const rawStok = stok !== undefined ? stok : stokAwal;
+  const kuota =
+    rawStok !== undefined && rawStok !== null && rawStok !== ''
+      ? Math.max(0, Math.floor(Number(rawStok)))
+      : 20;
   const hargaValid = Math.max(1000, Math.floor(Number(harga) || 20000));
   const kategoriValid = KATEGORI_MENU.includes(kategori) ? kategori : KATEGORI_MENU[0];
-  const namaBersih = String(nama || 'Menu Baru').trim();
-  const deskripsiBersih = String(deskripsi || 'Disajikan hangat langsung dari dapur.').trim();
+  const namaBersih = bersihkanTagHtml(nama) || 'Menu Baru';
+  const deskripsiBersih =
+    bersihkanTagHtml(deskripsi) || 'Disajikan hangat langsung dari dapur.';
+  const cekUrl = validasiUrlGambar(gambar);
   const gambarValid =
-    gambar && String(gambar).trim().length > 5
-      ? String(gambar).trim()
+    cekUrl.valid && cekUrl.url.length > 5
+      ? cekUrl.url
       : 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80';
   const kataKunci = namaBersih
     .toLowerCase()
@@ -446,19 +498,22 @@ async function createInDb({ nama, kategori, harga, deskripsi, stokAwal, stok, ga
  * Memperbarui data menu berdasarkan ID di database PostgreSQL via Sequelize.
  */
 async function updateInDb(id, payload = {}) {
-  const numId = Number(id);
-  if (Number.isNaN(numId)) return null;
+  const numId = parseIdPositif(id);
+  if (!numId) return null;
 
   if (isDbConnected) {
     const row = await Menu.findByPk(numId);
     if (!row) return null;
 
-    if (payload.nama !== undefined && String(payload.nama).trim() !== '') {
-      row.nama = String(payload.nama).trim();
-      row.kataKunci = row.nama
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((w) => w.length > 2);
+    if (payload.nama !== undefined) {
+      const namaBersih = bersihkanTagHtml(payload.nama);
+      if (namaBersih) {
+        row.nama = namaBersih;
+        row.kataKunci = row.nama
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((w) => w.length > 2);
+      }
     }
     if (payload.kategori !== undefined && KATEGORI_MENU.includes(payload.kategori)) {
       row.kategori = payload.kategori;
@@ -467,10 +522,14 @@ async function updateInDb(id, payload = {}) {
       row.harga = Math.max(1000, Math.floor(Number(payload.harga)));
     }
     if (payload.deskripsi !== undefined) {
-      row.deskripsi = String(payload.deskripsi).trim();
+      const deskripsiBersih = bersihkanTagHtml(payload.deskripsi);
+      row.deskripsi = deskripsiBersih || 'Disajikan hangat langsung dari dapur.';
     }
     if (payload.gambar !== undefined && String(payload.gambar).trim() !== '') {
-      row.gambar = String(payload.gambar).trim();
+      const cekUrl = validasiUrlGambar(payload.gambar);
+      if (cekUrl.valid && cekUrl.url) {
+        row.gambar = cekUrl.url;
+      }
     }
     if (payload.stok !== undefined && !Number.isNaN(Number(payload.stok))) {
       const angkaStok = Math.max(0, Math.floor(Number(payload.stok)));
@@ -491,8 +550,9 @@ async function updateInDb(id, payload = {}) {
   const target = dataMenu.find((m) => m.id === numId);
   if (!target) return null;
 
-  if (payload.nama !== undefined && String(payload.nama).trim() !== '') {
-    target.nama = String(payload.nama).trim();
+  if (payload.nama !== undefined) {
+    const namaBersih = bersihkanTagHtml(payload.nama);
+    if (namaBersih) target.nama = namaBersih;
   }
   if (payload.kategori !== undefined && KATEGORI_MENU.includes(payload.kategori)) {
     target.kategori = payload.kategori;
@@ -501,10 +561,11 @@ async function updateInDb(id, payload = {}) {
     target.harga = Math.max(1000, Math.floor(Number(payload.harga)));
   }
   if (payload.deskripsi !== undefined) {
-    target.deskripsi = String(payload.deskripsi).trim();
+    target.deskripsi = bersihkanTagHtml(payload.deskripsi) || 'Disajikan hangat langsung dari dapur.';
   }
   if (payload.gambar !== undefined && String(payload.gambar).trim() !== '') {
-    target.gambar = String(payload.gambar).trim();
+    const cekUrl = validasiUrlGambar(payload.gambar);
+    if (cekUrl.valid && cekUrl.url) target.gambar = cekUrl.url;
   }
   if (payload.stok !== undefined && !Number.isNaN(Number(payload.stok))) {
     const angkaStok = Math.max(0, Math.floor(Number(payload.stok)));
@@ -519,8 +580,8 @@ async function updateInDb(id, payload = {}) {
  * Menghapus data menu berdasarkan ID dari database PostgreSQL via Sequelize.
  */
 async function deleteFromDb(id) {
-  const numId = Number(id);
-  if (Number.isNaN(numId)) return null;
+  const numId = parseIdPositif(id);
+  if (!numId) return null;
 
   if (isDbConnected) {
     const row = await Menu.findByPk(numId);
@@ -738,6 +799,7 @@ module.exports = {
   isDatabaseConnected: () => isDbConnected,
   // CRUD Sequelize Functions
   findAllFromDb,
+  searchFromDb,
   findByIdFromDb,
   createInDb,
   updateInDb,

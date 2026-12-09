@@ -37,7 +37,7 @@
           <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
         </div>
         <p class="text-xs text-stone-500 mt-0.5">
-          Petugas Aktif: <strong class="text-stone-800">Nazhat Hafidz Al Jauzi</strong> &middot; Urutan FIFO &amp; CRUD PostgreSQL
+          Petugas Aktif: <strong class="text-stone-800"><%= currentUser ? currentUser.namaLengkap : 'Nazhat Hafidz Al Jauzi' %></strong> (<%= currentUser ? currentUser.jabatan : 'Staf Dapur' %>) &middot; Urutan FIFO
         </p>
       </div>
     </div>
@@ -515,7 +515,7 @@
 
 <%- include('partials/footer', { appConfig }) %>
 
-<script>
+<script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
   (function () {
     'use strict';
 
@@ -550,7 +550,8 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     // Tab Switcher Dapur
@@ -599,8 +600,8 @@
       const payload = {
         nama: document.getElementById('tambah-nama').value.trim(),
         kategori: document.getElementById('tambah-kategori').value,
-        harga: Number(document.getElementById('tambah-harga').value),
-        stok: Number(document.getElementById('tambah-stok').value),
+        harga: document.getElementById('tambah-harga').value.trim(),
+        stok: document.getElementById('tambah-stok').value.trim(),
         deskripsi: document.getElementById('tambah-deskripsi').value.trim(),
         gambar: document.getElementById('tambah-gambar').value.trim()
       };

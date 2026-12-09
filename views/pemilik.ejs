@@ -45,7 +45,7 @@
 
       <button
         type="button"
-        onclick="window.print()"
+        id="btn-cetak-pdf"
         class="px-4 py-2.5 bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold rounded-xl transition-all shadow-xs flex items-center gap-2 cursor-pointer"
       >
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -318,13 +318,146 @@
     </div>
   </div>
 
+  <!-- ========================================================================= -->
+  <!-- PANEL MANAJEMEN AKUN LOGIN STAF DAPUR (US-02-6 & F-08) -->
+  <!-- ========================================================================= -->
+  <div class="bg-white rounded-3xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-5 no-print">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <h2 class="text-base sm:text-lg font-bold text-stone-900">
+            Manajemen Akun Login Staf Dapur
+          </h2>
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">
+            US-02-6 &middot; F-08
+          </span>
+        </div>
+        <p class="text-xs text-stone-500 mt-0.5">
+          Tambahkan atau hapus akses login pegawai dapur aktif yang diizinkan mengelola layar antrean pesanan (tersimpan di tabel <code>users</code> PostgreSQL).
+        </p>
+      </div>
+    </div>
+
+    <!-- Alert Notifikasi Tambah/Hapus Staf -->
+    <div id="alert-kelola-staf" class="hidden rounded-2xl px-4 py-3 text-xs font-semibold"></div>
+
+    <!-- Form Tambah Akun Staf Baru -->
+    <form id="form-tambah-staf" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end bg-stone-50 p-4 rounded-2xl border border-stone-200/80">
+      <div>
+        <label class="block text-[11px] font-bold text-stone-700 mb-1">Nama Lengkap Staf *</label>
+        <input
+          type="text"
+          id="staf-nama"
+          required
+          minlength="2"
+          maxlength="60"
+          pattern="^[A-Za-z\s.'\-]+$"
+          placeholder="Contoh: Budi Santoso"
+          class="w-full px-3.5 py-2 text-xs bg-white border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
+        />
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-bold text-stone-700 mb-1">Username Login *</label>
+        <input
+          type="text"
+          id="staf-username"
+          required
+          minlength="3"
+          maxlength="30"
+          pattern="^[a-zA-Z0-9_.\-]+$"
+          placeholder="Contoh: budi_dapur"
+          class="w-full px-3.5 py-2 text-xs bg-white border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
+        />
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-bold text-stone-700 mb-1">Password Login *</label>
+        <input
+          type="password"
+          id="staf-password"
+          required
+          minlength="6"
+          maxlength="60"
+          placeholder="Minimal 6 karakter"
+          class="w-full px-3.5 py-2 text-xs bg-white border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
+        />
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-bold text-stone-700 mb-1">Jabatan / Posisi</label>
+        <input
+          type="text"
+          id="staf-jabatan"
+          value="Staf Dapur & Barista"
+          placeholder="Staf Dapur & Barista"
+          class="w-full px-3.5 py-2 text-xs bg-white border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
+        />
+      </div>
+
+      <div>
+        <button
+          type="submit"
+          class="w-full py-2 px-4 bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold rounded-xl transition-all cursor-pointer shadow-xs"
+        >
+          + Tambah Akun Staf
+        </button>
+      </div>
+    </form>
+
+    <!-- Daftar Kartu Staf Dapur Aktif -->
+    <div id="grid-daftar-staf" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <% (typeof daftarStaf !== 'undefined' ? daftarStaf : []).forEach(function(staf) { %>
+        <div class="p-4 rounded-2xl border border-stone-200 bg-white flex items-center justify-between gap-3 shadow-2xs">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="w-10 h-10 rounded-xl bg-stone-900 text-amber-200 font-bold text-xs flex items-center justify-center shrink-0">
+              👨‍🍳
+            </span>
+            <div class="min-w-0">
+              <p class="font-bold text-xs sm:text-sm text-stone-900 truncate"><%= staf.namaLengkap %></p>
+              <p class="text-[11px] text-stone-500 truncate">
+                Username: <code class="font-mono font-bold text-stone-800"><%= staf.username %></code> &middot; <%= staf.jabatan %>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-hapus-staf="<%= staf.id %>"
+            data-nama-staf="<%= staf.namaLengkap %>"
+            class="shrink-0 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100 text-red-700 text-[11px] font-bold transition-colors cursor-pointer"
+          >
+            Hapus
+          </button>
+        </div>
+      <% }); %>
+    </div>
+  </div>
+
 </main>
 
 <%- include('partials/footer', { appConfig }) %>
 
-<script>
+<script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
   (function () {
     'use strict';
+
+    const btnCetakPdf = document.getElementById('btn-cetak-pdf');
+    if (btnCetakPdf) {
+      btnCetakPdf.addEventListener('click', () => window.print());
+    }
+    const inputStafNama = document.getElementById('staf-nama');
+    if (inputStafNama) {
+      inputStafNama.addEventListener('input', () => {
+        inputStafNama.value = inputStafNama.value.replace(/[0-9]/g, '');
+      });
+    }
+    const inputStafUsername = document.getElementById('staf-username');
+    if (inputStafUsername) {
+      inputStafUsername.addEventListener('input', () => {
+        inputStafUsername.value = inputStafUsername.value.toLowerCase().replace(/\s+/g, '');
+      });
+    }
 
     function formatRupiahClient(angka) {
       return 'Rp ' + (Number(angka) || 0).toLocaleString('id-ID');
@@ -386,6 +519,118 @@
       kirimPengaturanToko({ modeOperasional: 'FORCE_OPEN', jamBuka, jamTutup });
     });
 
+    // =========================================================================
+    // LOGIKA FRONTEND MANAJEMEN AKUN LOGIN STAF DAPUR (US-02-6 & F-08)
+    // =========================================================================
+    const formTambahStaf = document.getElementById('form-tambah-staf');
+    const gridDaftarStaf = document.getElementById('grid-daftar-staf');
+    const alertKelolaStaf = document.getElementById('alert-kelola-staf');
+
+    function tampilkanAlertStaf(pesan, sukses = true) {
+      alertKelolaStaf.textContent = pesan;
+      alertKelolaStaf.className = sukses
+        ? 'rounded-2xl px-4 py-3 text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-900'
+        : 'rounded-2xl px-4 py-3 text-xs font-semibold bg-red-50 border border-red-200 text-red-800';
+      alertKelolaStaf.classList.remove('hidden');
+      setTimeout(() => alertKelolaStaf.classList.add('hidden'), 4500);
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function renderDaftarStaf(daftar) {
+      if (!Array.isArray(daftar) || !gridDaftarStaf) return;
+      gridDaftarStaf.innerHTML = daftar
+        .map(
+          (staf) => `
+          <div class="p-4 rounded-2xl border border-stone-200 bg-white flex items-center justify-between gap-3 shadow-2xs">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-10 h-10 rounded-xl bg-stone-900 text-amber-200 font-bold text-xs flex items-center justify-center shrink-0">
+                👨‍🍳
+              </span>
+              <div class="min-w-0">
+                <p class="font-bold text-xs sm:text-sm text-stone-900 truncate">${escapeHtml(staf.namaLengkap)}</p>
+                <p class="text-[11px] text-stone-500 truncate">
+                  Username: <code class="font-mono font-bold text-stone-800">${escapeHtml(staf.username)}</code> &middot; ${escapeHtml(staf.jabatan)}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-hapus-staf="${staf.id}"
+              data-nama-staf="${escapeHtml(staf.namaLengkap)}"
+              class="shrink-0 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100 text-red-700 text-[11px] font-bold transition-colors cursor-pointer"
+            >
+              Hapus
+            </button>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    if (formTambahStaf) {
+      formTambahStaf.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = {
+          namaLengkap: document.getElementById('staf-nama').value.trim(),
+          username: document.getElementById('staf-username').value.trim(),
+          password: document.getElementById('staf-password').value,
+          jabatan: document.getElementById('staf-jabatan').value.trim()
+        };
+
+        try {
+          const res = await fetch('/api/staf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (res.ok && data.sukses) {
+            tampilkanAlertStaf(data.pesan, true);
+            formTambahStaf.reset();
+            document.getElementById('staf-jabatan').value = 'Staf Dapur & Barista';
+            renderDaftarStaf(data.daftarStaf);
+          } else {
+            tampilkanAlertStaf(data.pesanError || 'Gagal menambahkan akun staf.', false);
+          }
+        } catch (err) {
+          tampilkanAlertStaf('Terjadi kesalahan koneksi saat menambahkan staf.', false);
+        }
+      });
+    }
+
+    if (gridDaftarStaf) {
+      gridDaftarStaf.addEventListener('click', async (e) => {
+        const btnHapus = e.target.closest('[data-hapus-staf]');
+        if (!btnHapus) return;
+
+        const id = btnHapus.getAttribute('data-hapus-staf');
+        const nama = btnHapus.getAttribute('data-nama-staf');
+        if (!confirm(`Hapus akses login staf "${nama}" dari sistem?`)) return;
+
+        try {
+          const res = await fetch(`/api/staf/${id}`, { method: 'DELETE' });
+          const data = await res.json();
+          if (res.ok && data.sukses) {
+            tampilkanAlertStaf(data.pesan, true);
+            renderDaftarStaf(data.daftarStaf);
+          } else {
+            tampilkanAlertStaf(data.pesanError || 'Gagal menghapus akun staf.', false);
+          }
+        } catch (err) {
+          tampilkanAlertStaf('Terjadi kesalahan koneksi saat menghapus staf.', false);
+        }
+      });
+    }
+
     // Polling Real-Time Sinkronisasi Dashboard Pemilik
     setInterval(async () => {
       try {
@@ -424,7 +669,7 @@
             return `
               <tr class="hover:bg-stone-50/60 transition-colors">
                 <td class="py-3 px-3 font-bold text-stone-900">#${item.peringkat}</td>
-                <td class="py-3 px-3 font-bold text-stone-900">${item.nama}</td>
+                <td class="py-3 px-3 font-bold text-stone-900">${escapeHtml(item.nama)}</td>
                 <td class="py-3 px-3 font-mono text-right">${formatRupiahClient(item.harga)}</td>
                 <td class="py-3 px-3 text-center text-stone-500">${item.stokAwal} porsi</td>
                 <td class="py-3 px-3 font-bold text-center text-stone-900">${item.terjualHariIni} porsi</td>

@@ -90,11 +90,26 @@ router.post(
   apiController.postTambahMenuBaru
 );
 
-// API Laporan & Kontrol Operasional Toko oleh Pemilik
+// API Laporan, Manajemen Akun Staf Dapur (US-02-6 / F-08), & Kontrol Jam Toko oleh Pemilik
 router.patch(
   '/api/toko/status',
   requireRole(['pemilik']),
   apiController.patchPengaturanToko
+);
+router.get(
+  '/api/staf',
+  requireRole(['pemilik']),
+  apiController.getDaftarStaf
+);
+router.post(
+  '/api/staf',
+  requireRole(['pemilik']),
+  apiController.postTambahStaf
+);
+router.delete(
+  '/api/staf/:id',
+  requireRole(['pemilik']),
+  apiController.deleteStaf
 );
 router.get(
   '/api/laporan/export-csv',

@@ -20,6 +20,11 @@
 
 const { geminiConfig } = require('../config/gemini');
 const menuModel = require('../models/menuModel');
+const {
+  normalisasiSpasi,
+  bersihkanTagHtml,
+  mengandungMarkupBerbahaya
+} = require('../utils/sanitizer');
 
 // Daftar pola (Regex) indikasi serangan Prompt Injection / Jailbreak
 const PROMPT_INJECTION_PATTERNS = [
@@ -56,17 +61,22 @@ function validateChatInput(req, res, next) {
     // Ambil teks dari `message` (standar modul) atau `pesan` (kompatibilitas UI pelanggan)
     const rawMessage = body.message !== undefined ? body.message : body.pesan;
 
-    // 1. Validasi: Pesan tidak boleh kosong atau bukan string
-    if (rawMessage === undefined || rawMessage === null || String(rawMessage).trim() === '') {
+    // 1. Validasi: Pesan tidak boleh kosong, dan tipe data harus teks (bukan objek/array)
+    if (
+      rawMessage === undefined ||
+      rawMessage === null ||
+      (typeof rawMessage !== 'string' && typeof rawMessage !== 'number') ||
+      normalisasiSpasi(rawMessage) === ''
+    ) {
       return res.status(400).json({
         success: false,
         sukses: false,
-        message: 'Pesan pertanyaan tidak boleh kosong.',
-        pesanError: 'Pesan pertanyaan tidak boleh kosong.'
+        message: 'Pesan pertanyaan tidak boleh kosong dan harus berupa teks yang valid.',
+        pesanError: 'Pesan pertanyaan tidak boleh kosong dan harus berupa teks yang valid.'
       });
     }
 
-    const cleanMessage = String(rawMessage).trim();
+    const cleanMessage = normalisasiSpasi(rawMessage);
     const maxLen = geminiConfig.maxMessageLength || 500;
 
     // 2. Validasi: Batas panjang maksimal karakter pesan (Mencegah spam/token abuse)
@@ -76,6 +86,37 @@ function validateChatInput(req, res, next) {
         sukses: false,
         message: `Pesan terlalu panjang (maksimal ${maxLen} karakter). Saat ini ${cleanMessage.length} karakter.`,
         pesanError: `Pesan terlalu panjang (maksimal ${maxLen} karakter). Silakan persingkat pertanyaan Anda.`
+      });
+    }
+
+    // 2B. Keamanan XSS Guardrail: Deteksi & sanitasi payload tag HTML / script berbahaya (<script>, onerror=, dll)
+    if (mengandungMarkupBerbahaya(cleanMessage)) {
+      const pesanDisanitasi = bersihkanTagHtml(cleanMessage);
+      const xssRefusalReply =
+        'Keamanan Chat: Input yang mengandung tag HTML atau skrip (`<script>`, event handler) telah disanitasi otomatis dan tidak akan dieksekusi oleh browser maupun dikirim ke AI. Silakan ketik pertanyaan teks biasa seputar menu atau pesanan meja Anda.';
+      const rekomendasi = menuModel.getRekomendasiTerlarisTersedia(3);
+
+      return res.status(200).json({
+        success: true,
+        sukses: true,
+        intent: 'GUARDRAIL_XSS_SANITIZED',
+        guardrailTriggered: true,
+        sanitasiInfo: {
+          mengandungHtml: true,
+          teksSetelahSanitasi: pesanDisanitasi || '(seluruh tag script/HTML dihapus)'
+        },
+        data: {
+          reply: xssRefusalReply,
+          rekomendasiMenu: rekomendasi
+        },
+        balasan: xssRefusalReply,
+        subTeks: 'Berikut beberapa menu rekomendasi kami yang stoknya tersedia:',
+        rekomendasiMenu: rekomendasi,
+        quickReplies: [
+          { label: 'Menu Tersedia', pesan: 'Menu Tersedia' },
+          { label: 'Rekomendasi Terlaris', pesan: 'Rekomendasi menu paling laku' },
+          { label: 'Status Pesanan Saya', pesan: 'Cek status pesanan meja saya' }
+        ]
       });
     }
 
